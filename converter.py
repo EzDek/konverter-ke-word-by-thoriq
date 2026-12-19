@@ -24,7 +24,7 @@ def setup_tesseract():
             pytesseract.pytesseract.tesseract_cmd = p
             return pytesseract
     raise RuntimeError(
-        "Tesseract OCR belum terpasang. Pastikan packages.txt berisi tesseract-ocr lalu reboot app."
+        "Tesseract OCR belum terpasang. Pastikan packages.txt berisi tesseract-ocr lalu deploy ulang."
     )
 
 
@@ -38,23 +38,34 @@ def pick_lang(pytesseract, wanted):
 
 
 def preprocess(img):
-    from PIL import ImageOps
+    from PIL import Image, ImageFilter, ImageOps
 
-    return ImageOps.autocontrast(img.convert("L"))
+    img = ImageOps.exif_transpose(img).convert("L")
+    w, h = img.size
+    if max(w, h) < 1800:
+        scale = min(2.5, 1800 / max(w, h))
+        img = img.resize((int(w * scale), int(h * scale)), Image.Resampling.LANCZOS)
+    img = ImageOps.autocontrast(img, cutoff=1)
+    return img.filter(ImageFilter.SHARPEN)
 
 
 def ocr_rows(pytesseract, img, lang):
     from statistics import median
     from pytesseract import Output
 
-    data = pytesseract.image_to_data(img, lang=lang, output_type=Output.DICT)
+    data = pytesseract.image_to_data(
+        img,
+        lang=lang,
+        config="--oem 3 --psm 6",
+        output_type=Output.DICT,
+    )
     words = []
     for i, t in enumerate(data["text"]):
         try:
             conf = float(data["conf"][i])
         except (TypeError, ValueError):
             conf = -1
-        if t.strip() and conf >= 20:
+        if t.strip() and conf >= 45:
             words.append(
                 (data["left"][i], data["top"][i], data["width"][i], data["height"][i], t.strip())
             )
@@ -79,7 +90,7 @@ def ocr_rows(pytesseract, img, lang):
         h = median(w[3] for w in ws)
         cells, cur = [], [ws[0]]
         for prev, nxt in zip(ws, ws[1:]):
-            if nxt[0] - (prev[0] + prev[2]) > 2.0 * h:
+            if nxt[0] - (prev[0] + prev[2]) > 3.0 * h:
                 cells.append(cur)
                 cur = []
             cur.append(nxt)
