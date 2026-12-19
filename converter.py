@@ -38,15 +38,15 @@ def pick_lang(pytesseract, wanted):
 
 
 def preprocess(img):
-    from PIL import Image, ImageFilter, ImageOps
+    from PIL import Image, ImageOps
 
     img = ImageOps.exif_transpose(img).convert("L")
     w, h = img.size
-    if max(w, h) < 1800:
-        scale = min(2.5, 1800 / max(w, h))
-        img = img.resize((int(w * scale), int(h * scale)), Image.Resampling.LANCZOS)
-    img = ImageOps.autocontrast(img, cutoff=1)
-    return img.filter(ImageFilter.SHARPEN)
+    longest = max(w, h)
+    if longest < 2600:
+        scale = min(4.0, 2600 / longest)
+        img = img.resize((int(w * scale), int(h * scale)), Image.Resampling.BICUBIC)
+    return ImageOps.autocontrast(img, cutoff=0.5)
 
 
 def ocr_rows(pytesseract, img, lang):
@@ -56,7 +56,7 @@ def ocr_rows(pytesseract, img, lang):
     data = pytesseract.image_to_data(
         img,
         lang=lang,
-        config="--oem 3 --psm 6",
+        config="--oem 3 --psm 3",
         output_type=Output.DICT,
     )
     words = []
@@ -65,7 +65,7 @@ def ocr_rows(pytesseract, img, lang):
             conf = float(data["conf"][i])
         except (TypeError, ValueError):
             conf = -1
-        if t.strip() and conf >= 45:
+        if t.strip() and conf >= 15:
             words.append(
                 (data["left"][i], data["top"][i], data["width"][i], data["height"][i], t.strip())
             )
@@ -77,7 +77,7 @@ def ocr_rows(pytesseract, img, lang):
     groups = []
     for w in words:
         cy = w[1] + w[3] / 2
-        if groups and abs(cy - groups[-1]["cy"]) < 0.5 * med_h:
+        if groups and abs(cy - groups[-1]["cy"]) < 0.55 * med_h:
             g = groups[-1]
             g["words"].append(w)
             g["cy"] = sum(x[1] + x[3] / 2 for x in g["words"]) / len(g["words"])
@@ -90,7 +90,7 @@ def ocr_rows(pytesseract, img, lang):
         h = median(w[3] for w in ws)
         cells, cur = [], [ws[0]]
         for prev, nxt in zip(ws, ws[1:]):
-            if nxt[0] - (prev[0] + prev[2]) > 3.0 * h:
+            if nxt[0] - (prev[0] + prev[2]) > 3.5 * h:
                 cells.append(cur)
                 cur = []
             cur.append(nxt)
@@ -114,9 +114,9 @@ def _align_of(r, pl, pr):
 
     w = max(pr - pl, 1)
     cl, cr = r["left"] - pl, pr - r["right"]
-    if cl > 0.08 * w and cr > 0.08 * w and abs(cl - cr) < 0.06 * w:
+    if cl > 0.12 * w and cr > 0.12 * w and abs(cl - cr) < 0.06 * w:
         return A.CENTER, "center"
-    if cr < 0.04 * w and cl > 0.30 * w:
+    if cr < 0.06 * w and cl > 0.45 * w:
         return A.RIGHT, "right"
     return A.LEFT, "left"
 
@@ -129,57 +129,27 @@ def rows_to_docx(doc, rows, med_h):
     pl = min(r["left"] for r in rows)
     pr = max(r["right"] for r in rows)
     w = max(pr - pl, 1)
-    cur = None
     prev_bottom = None
-    i = 0
-    while i < len(rows):
-        r = rows[i]
-        n = len(r["cells"])
 
-        if n >= 2:
-            j = i
-            while j + 1 < len(rows) and len(rows[j + 1]["cells"]) == n:
-                j += 1
-            if j > i:
-                table = doc.add_table(rows=j - i + 1, cols=n)
-                table.style = "Table Grid"
-                for ri, row in enumerate(rows[i : j + 1]):
-                    for ci, text in enumerate(row["cells"]):
-                        table.cell(ri, ci).text = text
-                cur, prev_bottom, i = None, rows[j]["bottom"], j + 1
-                continue
-
+    for r in rows:
         text = "\t".join(r["cells"])
         al, al_name = _align_of(r, pl, pr)
-        heading = n == 1 and r["h"] > 1.35 * med_h
+        heading = len(r["cells"]) == 1 and r["h"] > 1.6 * med_h
         gap = (r["top"] - prev_bottom) if prev_bottom is not None else 0
-        is_open = al_name == "left" and not heading and r["right"] >= pr - 0.07 * w
 
-        if (
-            cur
-            and cur["open"]
-            and al_name == "left"
-            and not heading
-            and gap < 0.7 * r["h"]
-            and abs(r["left"] - cur["left"]) < 0.06 * w
-        ):
-            cur["p"].add_run(" " + text)
-            cur["open"], cur["left"] = is_open, r["left"]
-        else:
-            p = doc.add_paragraph()
-            pf = p.paragraph_format
-            pf.space_after = Pt(0)
-            pf.space_before = Pt(8 if gap > 0.7 * r["h"] else 0)
-            p.alignment = al
-            if al_name == "left" and (r["left"] - pl) > 0.04 * w:
-                pf.left_indent = Inches((r["left"] - pl) / w * TEXT_WIDTH_IN)
-            run = p.add_run(text)
-            if heading:
-                run.bold = True
-                run.font.size = Pt(max(13, min(26, 11 * r["h"] / med_h)))
-            cur = {"p": p, "open": is_open, "left": r["left"]}
+        p = doc.add_paragraph()
+        pf = p.paragraph_format
+        pf.space_after = Pt(0)
+        pf.space_before = Pt(8 if gap > 0.9 * r["h"] else 0)
+        p.alignment = al
+        if al_name == "left" and (r["left"] - pl) > 0.04 * w:
+            pf.left_indent = Inches((r["left"] - pl) / w * TEXT_WIDTH_IN)
+        run = p.add_run(text)
+        run.font.size = Pt(11)
+        if heading:
+            run.bold = True
+            run.font.size = Pt(max(13, min(20, 11 * r["h"] / med_h)))
         prev_bottom = r["bottom"]
-        i += 1
 
 
 def ocr_images_to_docx(images, out_path, lang):
