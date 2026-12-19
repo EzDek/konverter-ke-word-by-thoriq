@@ -5,7 +5,7 @@ import streamlit as st
 
 from converter import DEFAULT_LANG, SUPPORTED, convert_file
 
-st.set_page_config(page_title="Konverter ke Word", layout="centered")
+st.set_page_config(page_title="Konverter ke Word By Thoriq Firdaus", layout="centered")
 st.title("Konverter ke Word")
 st.caption("Ubah JPG, PNG, dan PDF menjadi dokumen Word (.docx)")
 
