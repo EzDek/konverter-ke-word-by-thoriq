@@ -28,7 +28,7 @@ DEFAULT_LANG = "ind+eng"
 # --------------------------------------------------------------------------
 # Persiapan Tesseract
 # --------------------------------------------------------------------------
-def setup_tesseract("/usr/bin/tesseract"):
+def setup_tesseract(/usr/bin/tesseract):
     import pytesseract
 
     if shutil.which("tesseract"):
