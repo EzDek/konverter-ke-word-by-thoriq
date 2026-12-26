@@ -7,6 +7,7 @@ import streamlit as st
 
 import chat_page
 import home
+import chat_page
 import pages_tools
 import registry
 import theme
